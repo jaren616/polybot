@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: write             # lets each run start the next one (see last step)
   pages: write
   id-token: write
 
@@ -82,3 +83,10 @@ jobs:
           path: site
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # GitHub only runs the */30 schedule when it has spare capacity (it fell to 1-3 runs a day),
+      # so each successful run queues the next one. The schedule stays as a restart if the chain breaks.
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run polybot.yml --repo ${{ github.repository }} --ref ${{ github.ref_name }}
