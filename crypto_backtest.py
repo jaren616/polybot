@@ -1,6 +1,7 @@
 """Backtest crypto.py's fair prices on settled 'above' and 'range' markets (BTC/ETH), with several volatility choices.
 
-Usage: python crypto_backtest.py [days]   (default 21; needs internet, takes ~5 minutes)
+Usage: python crypto_backtest.py [days]   (default 21, max ~88: Polymarket deletes hourly prices after ~90 days;
+needs internet, takes ~5 minutes)
 Compares the model with Polymarket's own price 24/12/6 hours before each close, and with the outcome.
 """
 import sys, time, math, json, statistics
@@ -69,14 +70,25 @@ def at(series, t):
 
 
 # 3. market price history -> model vs market at each lead time
-rows = []
+rows, priced, failed = [], 0, 0
 for i, (m, spec, outcome) in enumerate(mk):
-    try:
-        r = S.get("https://data-api.polymarket.com/v2/prices-history", timeout=20, params={
-            "token_id": m.yes_token, "start": int(m.end_ts - 30 * 3600), "end": int(m.end_ts), "bucket_seconds": 3600})
-        hist = sorted((p["timestamp"], p["price"]) for p in r.json().get("data", []))
-    except Exception:
+    for attempt in (1, 2):   # one retry, e.g. after a rate limit
+        try:
+            r = S.get("https://data-api.polymarket.com/v2/prices-history", timeout=20, params={
+                "token_id": m.yes_token, "start": int(m.end_ts - 30 * 3600), "end": int(m.end_ts), "bucket_seconds": 3600})
+            r.raise_for_status()
+            hist = sorted((p["timestamp"], p["price"]) for p in r.json()["data"])
+            break
+        except Exception as e:
+            err = e
+            time.sleep(3)
+    else:
+        failed += 1
+        print(f"price download failed for {m.question[:50]}: {err}", file=sys.stderr)
+        if failed >= 10 and failed > i / 2:
+            sys.exit("Most price downloads are failing: Polymarket may be down or have changed its price service.")
         continue
+    priced += bool(hist)
     sym = spec["coin"]
     for lead in LEADS:
         t = m.end_ts - lead * 3600
@@ -116,7 +128,10 @@ def score(R, key, edge=0.04):
     return len(R), bm, bk, n, w, (pnl / n if n else 0)
 
 
-print(f"\n{len(rows)} (market, lead time) points from {len(mk)} markets over {DAYS} days")
+print(f"\n{len(rows)} (market, lead time) points from {priced} of {len(mk)} markets over {DAYS} days "
+      f"({failed} downloads failed, {len(mk) - priced - failed} had no prices)")
+if rows:
+    print("markets with prices closed", iso(min(r["end"] for r in rows))[:10], "to", iso(max(r["end"] for r in rows))[:10])
 for lead in LEADS + ["all"]:
     R = [r for r in rows if (lead == "all" or r["lead"] == lead) and 0.02 < r["mkt"] < 0.98]
     if not R:

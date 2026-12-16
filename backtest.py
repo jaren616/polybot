@@ -1,7 +1,7 @@
 """Backtest the momentum and favourites strategies on resolved Polymarket markets.
 
     py backtest.py                     last 60 days, 300 busiest resolved markets
-    py backtest.py --days 90 --markets 500
+    py backtest.py --days 50 --markets 500
     py backtest.py --sweep             also try other settings (and check them on unseen data)
     py backtest.py --offline           re-run on already-downloaded data (instant)
 
@@ -15,6 +15,9 @@ How it works
 
 Limits (read before trusting it)
   - Price history is one price per 5 minutes, not the real order book: the spread is assumed.
+  - Polymarket deletes 5-minute prices after ~66 days (hourly after ~90). Markets that closed over ~52 days ago
+    miss the start of their 14 days unless already cached; over ~66 days ago they only have hourly prices,
+    too coarse for momentum.
   - Volume is used as a stand-in for liquidity on the day.
   - News and sports-value strategies can't be backtested here (no historical headlines or odds).
 """
@@ -95,26 +98,28 @@ def fetch_resolved(days, n, log=print):
     return out[:n]
 
 
+def _get_prices(token, start, end, fidelity):
+    for attempt in (1, 2):   # one retry, e.g. after a rate limit
+        try:
+            r = requests.get(PRICES_URL, timeout=30, params={
+                "token_id": token, "start": int(start), "end": int(end), "bucket_seconds": fidelity * 60})
+            r.raise_for_status()
+            # exactly 0 or 1 is the final payout, not a price anyone could trade at
+            return [(float(h["timestamp"]), float(h["price"])) for h in r.json()["data"] if 0 < float(h["price"]) < 1]
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(3)
+
+
 def fetch_history(token, start, end):
-    """Price history in <=14-day chunks (whole-history requests come back empty for
-    resolved markets). Falls back to coarser data if fine data is missing."""
+    """Price history in <=14-day chunks. Falls back to coarser data if Polymarket has no fine data.
+    Raises if a request fails, so a half-downloaded history is never cached."""
     for fidelity in (FIDELITY_MIN, 60, 720):
         pts, t0 = [], start
         while t0 < end:
             t1 = min(t0 + 14 * 86400, end)
-            try:
-                r = requests.get(PRICES_URL, timeout=30, params={
-                    "token_id": token, "start": int(t0), "end": int(t1), "bucket_seconds": fidelity * 60})
-                if r.status_code == 429:  # rate limited: wait, then retry this chunk once
-                    time.sleep(3)
-                    r = requests.get(PRICES_URL, timeout=30, params={
-                        "token_id": token, "start": int(t0), "end": int(t1), "bucket_seconds": fidelity * 60})
-                r.raise_for_status()
-                # exactly 0 or 1 is the final payout, not a price anyone could trade at
-                pts += [(float(h["timestamp"]), float(h["price"])) for h in r.json().get("data", [])
-                        if 0 < float(h["price"]) < 1]
-            except Exception:
-                pass
+            pts += _get_prices(token, t0, t1, fidelity)
             t0 = t1
         if len(pts) >= 10:
             return sorted(set(pts))
@@ -138,7 +143,7 @@ def load_series(days, n, offline=False, log=print) -> list[Series]:
     log(f"Finding resolved markets from the last {days} days...")
     markets = fetch_resolved(days, n, log)
     log(f"  {len(markets)} markets. Downloading price histories (cached after the first run)...")
-    out = []
+    out, fetched, failed = [], 0, 0
     for i, (m, closed_at, vol) in enumerate(markets, 1):
         path = os.path.join(CACHE_DIR, f"{m.id}.json")
         if os.path.exists(path):
@@ -148,7 +153,15 @@ def load_series(days, n, offline=False, log=print) -> list[Series]:
             d["points"] = [tuple(p) for p in d["points"]]
             out.append(Series(**d))
             continue
-        pts = fetch_history(m.yes_token, closed_at - HISTORY_DAYS * 86400, closed_at)
+        try:
+            pts = fetch_history(m.yes_token, closed_at - HISTORY_DAYS * 86400, closed_at)
+            fetched += 1
+        except Exception as e:
+            failed += 1
+            log(f"  price download failed for {m.question[:50]}: {e}")
+            if failed >= 10 and failed > fetched:   # stop rather than publish a report from old cached markets
+                sys.exit("Most price downloads are failing: Polymarket may be down or have changed its price service.")
+            continue
         if len(pts) < 10:
             continue
         s = Series(m.id, m.question, m.outcomes, m.end_ts or closed_at, closed_at, m.yes_final, vol, pts)
@@ -157,7 +170,9 @@ def load_series(days, n, offline=False, log=print) -> list[Series]:
         out.append(s)
         if i % 25 == 0:
             log(f"  {i}/{len(markets)}")
-    log(f"  {len(out)} markets with usable price history.")
+    coarse = sum(statistics.median(b[0] - a[0] for a, b in zip(s.points, s.points[1:])) >= 3600 for s in out)
+    log(f"  {len(out)} of {len(markets)} markets with usable price history ({failed} downloads failed, "
+        f"{coarse} have only hourly or coarser prices).")
     return out
 
 

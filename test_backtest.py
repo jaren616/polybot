@@ -131,6 +131,31 @@ ser2 = bt.load_series(60, 10, log=lambda *a: None)
 check(calls["hist"] == n1 and len(ser2) == 2, "second run uses the cache")
 off = bt.load_series(60, 10, offline=True, log=lambda *a: None)
 check(len(off) == 2 and isinstance(off[0].points[0], tuple), "offline mode")
+# Failed downloads: retried once, never cached as coarser data, and mass failure stops the run
+class Gone(R):
+    def raise_for_status(s): raise bt.requests.HTTPError("410 Gone")
+bt.time.sleep = lambda s: None
+shutil.rmtree(bt.CACHE_DIR)
+tries = []
+def flaky(url, timeout, params):
+    tries.append(params["bucket_seconds"])
+    return Gone({"error": "x"}, 410) if len(tries) == 1 else fake_hist(url, timeout, params)
+bt.requests.get = flaky
+check(len(bt.load_series(60, 10, log=lambda *a: None)) == 2 and tries == [300] * 3, "a failed request is retried")
+shutil.rmtree(bt.CACHE_DIR)
+msgs = []
+bt.requests.get = lambda url, timeout, params: Gone({}, 410) if params["bucket_seconds"] == 300 else fake_hist(url, timeout, params)
+check(bt.load_series(60, 10, log=msgs.append) == [] and not os.listdir(bt.CACHE_DIR), "failed download is not cached")
+check("2 downloads failed" in msgs[-1], "failures are reported")
+bt.data.S.get = lambda url, timeout, params: R([mk(i) for i in range(20)] if params["offset"] == 0 else [])
+try:
+    bt.main(["--no-open", "--out", "bad.html"])
+    stopped = False
+except SystemExit as e:
+    stopped = bool(e.code)
+check(stopped and not os.path.exists("bad.html"), "no report when most downloads fail")
+bt.data.S.get, bt.requests.get = fake_list, fake_hist
+bt.load_series(60, 10, log=lambda *a: None)
 rc = bt.main(["--offline", "--no-open", "--out", "r.html"])
 check(rc == 0 and os.path.exists("r.html"), "command line runs end to end")
 os.chdir(cwd)
