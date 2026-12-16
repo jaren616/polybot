@@ -72,9 +72,9 @@ def at(series, t):
 rows = []
 for i, (m, spec, outcome) in enumerate(mk):
     try:
-        r = S.get("https://clob.polymarket.com/prices-history", timeout=20, params={
-            "market": m.yes_token, "startTs": int(m.end_ts - 30 * 3600), "endTs": int(m.end_ts), "fidelity": 60})
-        hist = sorted((p["t"], p["p"]) for p in r.json().get("history", []))
+        r = S.get("https://data-api.polymarket.com/v2/prices-history", timeout=20, params={
+            "token_id": m.yes_token, "start": int(m.end_ts - 30 * 3600), "end": int(m.end_ts), "bucket_seconds": 3600})
+        hist = sorted((p["timestamp"], p["price"]) for p in r.json().get("data", []))
     except Exception:
         continue
     sym = spec["coin"]

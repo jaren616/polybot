@@ -33,6 +33,7 @@ import requests
 import config
 import data
 
+PRICES_URL = "https://data-api.polymarket.com/v2/prices-history"
 CACHE_DIR = "backtest_cache"
 HISTORY_DAYS = 14            # price history per market before it closed
 FIDELITY_MIN = 5             # one price every 5 minutes
@@ -102,14 +103,16 @@ def fetch_history(token, start, end):
         while t0 < end:
             t1 = min(t0 + 14 * 86400, end)
             try:
-                r = requests.get(f"{config.CLOB_URL}/prices-history", timeout=30, params={
-                    "market": token, "startTs": int(t0), "endTs": int(t1), "fidelity": fidelity})
+                r = requests.get(PRICES_URL, timeout=30, params={
+                    "token_id": token, "start": int(t0), "end": int(t1), "bucket_seconds": fidelity * 60})
                 if r.status_code == 429:  # rate limited: wait, then retry this chunk once
                     time.sleep(3)
-                    r = requests.get(f"{config.CLOB_URL}/prices-history", timeout=30, params={
-                        "market": token, "startTs": int(t0), "endTs": int(t1), "fidelity": fidelity})
+                    r = requests.get(PRICES_URL, timeout=30, params={
+                        "token_id": token, "start": int(t0), "end": int(t1), "bucket_seconds": fidelity * 60})
                 r.raise_for_status()
-                pts += [(float(h["t"]), float(h["p"])) for h in r.json().get("history", [])]
+                # exactly 0 or 1 is the final payout, not a price anyone could trade at
+                pts += [(float(h["timestamp"]), float(h["price"])) for h in r.json().get("data", [])
+                        if 0 < float(h["price"]) < 1]
             except Exception:
                 pass
             t0 = t1

@@ -117,12 +117,15 @@ def fake_list(url, timeout, params):
     return R([mk(1), mk(2), mk(3, vol=10), mk(4, final="0.5")])
 def fake_hist(url, timeout, params):
     calls["hist"] += 1
-    start = params["startTs"]
-    return R({"history": [{"t": start + k * 300, "p": 0.5} for k in range(50)]})
+    assert url == bt.PRICES_URL and params["token_id"] and params["bucket_seconds"] == 300
+    start = params["start"]
+    prices = [0.5] * 50 + [1.0]   # the real API ends with the final payout
+    return R({"data": [{"timestamp": start + k * 300, "price": p, "resolution_seconds": 300} for k, p in enumerate(prices)]})
 bt.data.S.get = fake_list
 bt.requests.get = fake_hist
 ser = bt.load_series(60, 10, log=lambda *a: None)
 check(sorted(s.id for s in ser) == ["1", "2"], "skips low volume and unresolved 50/50 markets")
+check(all(len(s.points) == 50 and s.points[-1][1] == 0.5 for s in ser), "final payout is not kept as a price")
 n1 = calls["hist"]
 ser2 = bt.load_series(60, 10, log=lambda *a: None)
 check(calls["hist"] == n1 and len(ser2) == 2, "second run uses the cache")
