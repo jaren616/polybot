@@ -155,14 +155,14 @@ def load_series(days, n, offline=False, log=print) -> list[Series]:
             continue
         try:
             pts = fetch_history(m.yes_token, closed_at - HISTORY_DAYS * 86400, closed_at)
+            if len(pts) < 10:   # an "OK" but empty answer is a failure too
+                raise ValueError("almost no prices returned")
             fetched += 1
         except Exception as e:
             failed += 1
             log(f"  price download failed for {m.question[:50]}: {e}")
             if failed >= 10 and failed > fetched:   # stop rather than publish a report from old cached markets
                 sys.exit("Most price downloads are failing: Polymarket may be down or have changed its price service.")
-            continue
-        if len(pts) < 10:
             continue
         s = Series(m.id, m.question, m.outcomes, m.end_ts or closed_at, closed_at, m.yes_final, vol, pts)
         with open(path, "w", encoding="utf-8") as fh:

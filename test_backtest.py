@@ -148,12 +148,14 @@ bt.requests.get = lambda url, timeout, params: Gone({}, 410) if params["bucket_s
 check(bt.load_series(60, 10, log=msgs.append) == [] and not os.listdir(bt.CACHE_DIR), "failed download is not cached")
 check("2 downloads failed" in msgs[-1], "failures are reported")
 bt.data.S.get = lambda url, timeout, params: R([mk(i) for i in range(20)] if params["offset"] == 0 else [])
-try:
-    bt.main(["--no-open", "--out", "bad.html"])
-    stopped = False
-except SystemExit as e:
-    stopped = bool(e.code)
-check(stopped and not os.path.exists("bad.html"), "no report when most downloads fail")
+for answer in (Gone({}, 410), R({"data": []})):   # an error, and "OK" but empty
+    bt.requests.get = lambda url, timeout, params: answer
+    try:
+        bt.main(["--no-open", "--out", "bad.html"])
+        stopped = False
+    except SystemExit as e:
+        stopped = bool(e.code)
+    check(stopped and not os.path.exists("bad.html"), "no report when most downloads fail")
 bt.data.S.get, bt.requests.get = fake_list, fake_hist
 bt.load_series(60, 10, log=lambda *a: None)
 rc = bt.main(["--offline", "--no-open", "--out", "r.html"])

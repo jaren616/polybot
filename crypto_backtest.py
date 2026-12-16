@@ -58,6 +58,8 @@ for sym in ("BTC", "ETH"):
         except Exception:
             pass
     print(sym, len(spot_h[sym]), "hours of price,", len(dvol_h[sym]), "of DVOL", file=sys.stderr)
+    if not spot_h[sym]:
+        sys.exit(f"{sym} price history failed to download, so every {sym} market would be dropped. Try again.")
 
 
 def at(series, t):
