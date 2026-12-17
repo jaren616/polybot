@@ -38,7 +38,7 @@ Never print, log or commit a key. `.gitignore` already excludes databases and ca
 ## Commands
 ```
 python test_all.py        # 129 offline checks, must end ALL TESTS PASSED
-python test_backtest.py   # 26 checks, must end ALL BACKTEST TESTS PASSED
+python test_backtest.py   # 32 checks, must end ALL BACKTEST TESTS PASSED
 python run.py once        # one pass of everything (needs internet)
 python backtest.py --sweep
 ```
