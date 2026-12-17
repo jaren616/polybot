@@ -37,7 +37,7 @@ Never print, log or commit a key. `.gitignore` already excludes databases and ca
 
 ## Commands
 ```
-python test_all.py        # 129 offline checks, must end ALL TESTS PASSED
+python test_all.py        # 144 offline checks, must end ALL TESTS PASSED
 python test_backtest.py   # 32 checks, must end ALL BACKTEST TESTS PASSED
 python run.py once        # one pass of everything (needs internet)
 python backtest.py --sweep
@@ -58,7 +58,7 @@ Run both test files before every push. Tests are offline (all network calls are 
   (Aug +88, Sep +13, Oct +12, Nov +64%), 12 of 15 weeks up; weekends -17%. Beat 100% of 1,000 random-trade sets,
   but that overstates certainty: range markets closing together share one BTC/ETH price. DVOL about equal (+33%).
   Fill assumed at last price +1c; the bot pays the ask, so real spreads eat into this.
-  Re-run (`python crypto_backtest.py 100`, ~25 min) every few weeks; turn it off if live paper results disagree.
+  Re-run (`python crypto_backtest.py 88`, ~25 min; Polymarket deletes hourly prices after ~90 days) every few weeks; turn it off if live paper results disagree.
 - **Weather value OFF (16 Dec)**: `weather.py` prices city temperature brackets from ECMWF+GFS ensembles
   (Open-Meteo), bias-corrected per airport against its METARs. Models ran 0-4°F cold on highs. Even corrected,
   it bet NO on the market's favourite bracket 48 of 49 times, but on 150 settled events (1,650 brackets)
