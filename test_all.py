@@ -298,6 +298,7 @@ check('http-equiv="refresh"' in page and "</script><script>" in page, "static pa
 news_feeds.fetch_all = lambda: []
 strategies.arb_core.load_events = lambda: events
 strategies.arb_core.get_book = book
+strategies.weather.load_events = lambda: []   # keep the test offline
 e = Engine(DB(":memory:"), Broker(DB(":memory:")))
 e.run_once()
 check(e.db.get("last_slow") and e.db.get("last_news"), "engine ran every task")
@@ -623,5 +624,46 @@ check(live_b.buy(pm(cev[0]["markets"][0]), "YES", 0.5, "crypto") is None, "crypt
 # sports stores the YES chance, so the Brier score is right for NO bets too
 nb = [p for p in dbs.open_positions() if p["side"] == "NO"][0]
 check(nb["est_prob"] < 0.5, f"sports NO bet stores the YES chance ({nb['est_prob']})")
+
+# ---------------- Weather value ----------------
+import math
+import weather
+desc = "highest temperature reported at LaGuardia Airport (KLGA) on 16 Dec '26."
+check(weather.classify("Highest temperature in NYC on December 16?", desc) == {"kind": "max", "station": "KLGA"},
+      "weather: event read")
+check(weather.classify("Lowest temperature in London on December 16?", "London City Airport (EGLC)")["kind"] == "min",
+      "weather: lowest-temperature event read")
+check(weather.classify("Precipitation in NYC in December?", desc) is None, "weather: other weather markets ignored")
+check(weather.bracket("54-55°F") == (53.5, 55.5, "F"), "weather: 2-degree bracket")
+check(weather.bracket("7°C") == (6.5, 7.5, "C") and weather.bracket("-3°C") == (-3.5, -2.5, "C"), "weather: 1-degree brackets")
+check(weather.bracket("53°F or below") == (-math.inf, 53.5, "F") and weather.bracket("16°C or higher") == (15.5, math.inf, "C"),
+      "weather: open-ended brackets")
+check(abs(weather.p_bracket([10.0] * 5, 9.5, 10.5, 1.0) - 0.383) < 0.01, "weather maths: +-0.5 around a sure forecast ~38%")
+check(abs(sum(weather.p_bracket([10, 11, 12], lo, lo + 1, 1.0) for lo in range(-20, 40)) - 1) < 1e-6,
+      "weather maths: brackets add up to 100%")
+fc_past = {"max": {"2026-12-12": [50.0], "2026-12-13": [52.0], "2026-12-14": [54.0], "2026-12-16": [60.0]}, "min": {}}
+obs_past = {"max": {"2026-12-12": 53.0, "2026-12-13": 55.0, "2026-12-14": 57.0}, "min": {}}
+cal = weather.calibrate(fc_past, obs_past, "2026-12-15")
+check(cal == {"max": (3.0, 0.0, 3)}, f"weather: model 3 degrees too cold is measured {cal}")
+check(weather.calibrate(fc_past, {"max": {"2026-12-14": 57.0}, "min": {}}, "2026-12-15") == {},
+      "weather: too few finished days means no calibration")
+class FakeWx:
+    def forecast(self, icao, unit): return {"offset": -18000, "max": {"2026-12-16": [57.0] * 40 + [58.0] * 40},
+                                            "calibration": {"max": (3.0, 0.5, 4)}}   # runs 3 too cold
+now_w = data.parse_ts("2026-12-15T12:00:00Z")   # 7am in New York: the 16th hasn't started
+wev = [{"title": "Highest temperature in NYC on December 16?", "description": desc, "endDate": "2026-12-16T12:00:00Z",
+        "markets": [cm(20, "Will the highest temperature in New York City be between 60-61°F on December 16?", 0.13, 0.15, now_w + 86400, "60-61°F"),
+                    cm(21, "Will the highest temperature in New York City be between 62-63°F on December 16?", 0.10, 0.12, now_w + 86400, "62-63°F"),
+                    cm(22, "Will the highest temperature in New York City be 59°F or below on December 16?", 0.30, 0.31, now_w + 86400, "59°F or below")]}]
+wo = weather.find_opportunities(wev, FakeWx(), now_w)
+check([(o["market"].id, o["side"]) for o in wo] == [("20", "YES")] and wo[0]["edge"] > 0.2,
+      f"weather: one cheap bracket per event {[(o['market'].id, o['side'], round(o['edge'], 2)) for o in wo]}")
+check(weather.find_opportunities(wev, FakeWx(), data.parse_ts("2026-12-16T06:00:00Z")) == [],
+      "weather: no trades once the local day has started")
+dbw = DB(":memory:")
+ws = strategies.WeatherStrategy(dbw, Broker(dbw))
+check(ws.run(wev, FakeWx(), now_w) == 1 and ws.run(wev, FakeWx(), now_w) == 0, "weather: one paper trade, not repeated")
+check(dbw.open_positions()[0]["strategy"] == "weather", "weather: position tagged")
+check(live_b.buy(pm(wev[0]["markets"][0]), "YES", 0.5, "weather") is None, "weather is paper-only")
 
 print(f"\n{ok} checks passed.\nALL TESTS PASSED")

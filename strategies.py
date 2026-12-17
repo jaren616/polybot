@@ -5,6 +5,7 @@ import ai
 import arb_core
 import config
 import crypto
+import weather
 import data
 import news_feeds
 import sports
@@ -273,6 +274,36 @@ class CryptoStrategy:
             if self.broker.buy(m, o["side"], p_yes, "crypto", signal_id=sid, stake=config.CRYPTO_STAKE):
                 n += 1
         self.db.set("last_crypto", now)
+        return n
+
+
+# =====================================================================
+#  4c. WEATHER VALUE (city temperature markets vs forecast ensembles)
+# =====================================================================
+class WeatherStrategy:
+    def __init__(self, db, broker):
+        self.db, self.broker = db, broker
+
+    def run(self, events=None, feed=None, now=None):
+        now = now or time.time()
+        events = weather.load_events() if events is None else events
+        feed = feed or weather.Feed()
+        n = 0
+        for o in weather.find_opportunities(events, feed, now):
+            if n >= config.WEATHER_MAX_NEW_PER_SCAN:
+                break
+            m = o["market"]
+            if self.db.has_open(m.id):
+                continue
+            sid = self.db.add_signal(
+                "weather", m.question, f"{o['station']} {o['day']}, {o['runs']} forecast runs: fair {o['fair']:.0%} "
+                f"vs Polymarket {o['price']:.0%} for {m.label(o['side'])} ({o['edge'] * 100:.1f} points cheap)", m.id, m.url,
+                {"fair": round(o["fair"], 3), "price": o["price"], "edge": round(o["edge"], 3),
+                 "station": o["station"], "kind": o["kind"], "day": o["day"]})
+            p_yes = o["fair"] if o["side"] == "YES" else 1 - o["fair"]
+            if self.broker.buy(m, o["side"], p_yes, "weather", signal_id=sid, stake=config.WEATHER_STAKE):
+                n += 1
+        self.db.set("last_weather", now)
         return n
 
 

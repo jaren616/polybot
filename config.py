@@ -36,12 +36,14 @@ ENABLE_ARB = True      # arbitrage scanner (alerts + gap tracking, never auto-tr
 ENABLE_MOVERS = True   # price-move / volume-spike alerts (alerts only)
 ENABLE_SPORTS = True      # sports value: Polymarket vs bookmaker odds (needs ODDS_API_KEY)
 ENABLE_CRYPTO = True      # crypto value: price markets vs option maths (no key needed, see crypto.py)
+ENABLE_WEATHER = False    # OFF: weather value (see weather.py). 16 Dec check: market favourites priced 50-80c won
+                          # about as often as priced, but the model bets against them, so no edge shown yet
 ENABLE_MOMENTUM = False   # OFF: backtest lost money on all 12 settings tried (Nov 2026)
 ENABLE_FAVOURITES = False # OFF: backtest showed no edge after the spread (Nov 2026)
 
 # The high-volume strategies are PAPER ONLY: live mode refuses them. They buy and sell
 # far more often, and their exits (selling early) aren't built for real orders.
-PAPER_ONLY_STRATEGIES = {"sports", "crypto", "momentum", "favourites"}
+PAPER_ONLY_STRATEGIES = {"sports", "crypto", "weather", "momentum", "favourites"}
 
 # =====================================================================
 #  TIMING (seconds)
@@ -179,6 +181,22 @@ CRYPTO_EVERY_MINUTES = 30       # re-price crypto markets this often
 CRYPTO_MAX_NEW_PER_SCAN = 5
 
 # =====================================================================
+#  WEATHER VALUE (Polymarket city temperature markets vs forecast ensembles, see weather.py)
+# =====================================================================
+# Not backtested yet (Dec 2026): small stakes, judge after 50+ settled trades.
+WEATHER_MODELS = "ecmwf_ifs025,gfs025"   # ~80 forecast runs between them (Open-Meteo ensemble API)
+WEATHER_BLUR_C = 1.0            # least error allowed per forecast run (more if the airport's recent misses varied more)
+WEATHER_MIN_CALIBRATION_DAYS = 3   # finished days of model-vs-airport needed before trading a city
+# shortcut: bias from only ~4 recent days (all the ensemble API keeps); a longer history would be steadier
+WEATHER_MIN_EDGE = 0.08         # ensembles are often too sure of themselves, so ask for a big gap
+WEATHER_MIN_PRICE = 0.10
+WEATHER_MAX_PRICE = 0.90
+WEATHER_MIN_LIQUIDITY = 500
+WEATHER_STAKE = 5.0
+WEATHER_EVERY_MINUTES = 60      # forecasts update every 6-12 hours, so hourly is plenty
+WEATHER_MAX_NEW_PER_SCAN = 5
+
+# =====================================================================
 #  MOMENTUM
 # =====================================================================
 FAST_MARKETS = 1000             # how many of the busiest markets to re-price every minute
@@ -218,7 +236,7 @@ MAX_STAKE = 10.0            # never more than this on one trade
 MAX_OPEN_POSITIONS = 200
 MAX_EXPOSURE = 900.0        # total money in open positions
 MAX_TRADES_PER_DAY = 200
-STRATEGY_MAX_OPEN = {"news": 100, "sports": 80, "crypto": 40, "momentum": 40, "favourites": 60}
+STRATEGY_MAX_OPEN = {"news": 100, "sports": 80, "crypto": 40, "weather": 40, "momentum": 40, "favourites": 60}
 DAILY_LOSS_LIMIT = 100.0     # bot pauses itself if equity falls this much in a day (UTC)
 MIN_PRICE = 0.05            # never buy long shots below 5c
 MAX_PRICE = 0.99            # can buy favourites up to 99c (see HIGH_PRICE_ZONE above)

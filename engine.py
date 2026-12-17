@@ -17,6 +17,7 @@ class Engine:
         self.sports = strategies.SportsStrategy(db, broker)
         self.fast = strategies.FastScan(db, broker)
         self.crypto = strategies.CryptoStrategy(db, broker)
+        self.weather = strategies.WeatherStrategy(db, broker)
         self.stop = threading.Event()
         self.next_run = {}
 
@@ -60,6 +61,8 @@ class Engine:
                 self._safe("sports", lambda: self.sports.run(self.slow.events))
         if config.ENABLE_CRYPTO and self._due("crypto", config.CRYPTO_EVERY_MINUTES * 60):
             self._safe("crypto", self.crypto.run)
+        if config.ENABLE_WEATHER and self._due("weather", config.WEATHER_EVERY_MINUTES * 60):
+            self._safe("weather", self.weather.run)
 
     def _loop(self, tick):
         while not self.stop.is_set():

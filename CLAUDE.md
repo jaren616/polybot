@@ -59,6 +59,10 @@ Run both test files before every push. Tests are offline (all network calls are 
   but that overstates certainty: range markets closing together share one BTC/ETH price. DVOL about equal (+33%).
   Fill assumed at last price +1c; the bot pays the ask, so real spreads eat into this.
   Re-run (`python crypto_backtest.py 100`, ~25 min) every few weeks; turn it off if live paper results disagree.
+- **Weather value OFF (16 Dec)**: `weather.py` prices city temperature brackets from ECMWF+GFS ensembles
+  (Open-Meteo), bias-corrected per airport against its METARs. Models ran 0-4°F cold on highs. Even corrected,
+  it bet NO on the market's favourite bracket 48 of 49 times, but on 150 settled events (1,650 brackets)
+  day-before prices of 50-80c won about as often as priced. Brackets priced 20-40c won only ~11%: untested lead.
 - Judge strategies by the dashboard's **By strategy** table and **Brier score vs market** after 50+ settled trades.
 
 - **News matching (14 Nov)**: one AI call per story with up to 12 keyword candidates (near-term markets
