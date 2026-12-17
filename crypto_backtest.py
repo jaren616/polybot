@@ -4,7 +4,7 @@ Usage: python crypto_backtest.py [days]   (default 21; needs internet, takes ~5 
 Compares the model with Polymarket's own price 24/12/6 hours before each close, and with the outcome.
 """
 import sys, time, math, json, statistics
-import crypto, data
+import crypto, data, config
 
 S = crypto.S
 now = time.time()
@@ -93,7 +93,7 @@ for i, (m, spec, outcome) in enumerate(mk):
             return statistics.pstdev(rr) * math.sqrt(24 * 365) if len(rr) > 10 else None
         vols = {"dvol": v, "rv24": rv(24), "rv72": rv(72), "rv168": rv(168)}
         T = lead * 3600 / crypto.YEAR
-        rows.append({"lead": lead, "mkt": before[-1], "y": outcome, "wkend": time.gmtime(t).tm_wday >= 5, "coin": sym, "end": m.end_ts,
+        rows.append({"id": m.id, "lead": lead, "mkt": before[-1], "y": outcome, "wkend": time.gmtime(t).tm_wday >= 5, "coin": sym, "end": m.end_ts,
                      "models": {k: crypto.fair(spec, s, x, T) for k, x in vols.items() if x}})
     if i % 250 == 0:
         print(f"{i} / {len(mk)} markets", file=sys.stderr)
@@ -101,19 +101,31 @@ if len(sys.argv) > 2:
     json.dump(rows, open(sys.argv[2], "w"))   # optional: save the raw rows for more analysis
 
 
-def score(R, key, edge=0.04):
+def trades(sub, key="rv168", edge=config.CRYPTO_MIN_EDGE):
+    """(settle time, profit per $1) for each trade the bot's rule would make: one per market, like the bot."""
+    out, seen = [], set()
+    for r in sub:   # rows run 24h, 12h, 6h before close, so the first hit is the bot's earliest chance
+        p = r["models"].get(key)
+        if p is None or r["id"] in seen:
+            continue
+        for fp, price, won in ((p, r["mkt"] + 0.01, r["y"] == 1), (1 - p, 1 - r["mkt"] + 0.01, r["y"] == 0)):
+            if fp - price >= edge and config.CRYPTO_MIN_PRICE <= price <= config.CRYPTO_MAX_PRICE:
+                out.append((r["end"], (1 / price if won else 0) - 1))
+                seen.add(r["id"])
+    return out
+
+
+assert len(trades([{"id": 1, "models": {"rv168": 0.9}, "mkt": 0.5, "y": 1, "end": 0}] * 3)) == 1   # one trade per market
+
+
+def score(R, key):
     R = [r for r in R if key in r["models"]]
     if not R:
         return 0, 0, 0, 0, 0, 0
     bm = statistics.mean((r["models"][key] - r["y"]) ** 2 for r in R)
     bk = statistics.mean((r["mkt"] - r["y"]) ** 2 for r in R)
-    pnl = n = w = 0
-    for r in R:
-        p = r["models"][key]
-        for fp, price, won in ((p, r["mkt"] + 0.01, r["y"] == 1), (1 - p, 1 - r["mkt"] + 0.01, r["y"] == 0)):
-            if fp - price >= edge and 0.10 <= price <= 0.90:
-                n += 1; w += won; pnl += (1 / price if won else 0) - 1
-    return len(R), bm, bk, n, w, (pnl / n if n else 0)
+    xs = [x for _, x in trades(R, key)]
+    return len(R), bm, bk, len(xs), sum(x > 0 for x in xs), (statistics.mean(xs) if xs else 0)
 
 
 print(f"\n{len(rows)} (market, lead time) points from {len(mk)} markets over {DAYS} days")
@@ -141,23 +153,10 @@ for name, sub in splits:
             print(f"  {name:22} {key:6} n={n_:4} Brier {bm:.4f} vs mkt {bk:.4f} | {n:3} trades won {w:3} return/$ {ret:+.3f}")
 
 
-def trades(sub, key="rv168", edge=0.04):
-    """(settle time, profit per $1) for each trade the rule would make."""
-    out = []
-    for r in sub:
-        p = r["models"].get(key)
-        if p is None:
-            continue
-        for fp, price, won in ((p, r["mkt"] + 0.01, r["y"] == 1), (1 - p, 1 - r["mkt"] + 0.01, r["y"] == 0)):
-            if fp - price >= edge and 0.10 <= price <= 0.90:
-                out.append((r["end"], (1 / price if won else 0) - 1))
-    return out
-
-
-bot = [r for r in R if not r["wkend"]]   # what the bot actually trades: weekdays, 7-day vol
+bot =[r for r in R if not r["wkend"]]   # what the bot actually trades: weekdays, 7-day vol
 weeks = {}
 for t, x in trades(bot):
-    weeks.setdefault(time.strftime("%m-%d", time.gmtime(t - time.gmtime(t).tm_wday * 86400)), []).append(x)
+    weeks.setdefault(time.strftime("%Y-%m-%d", time.gmtime(t - time.gmtime(t).tm_wday * 86400)), []).append(x)
 print("  bot rule (weekdays, rv168) profit per week ($1 bets):", " ".join(f"{w}:{sum(v):+.1f}" for w, v in sorted(weeks.items())))
 print("  winning weeks", sum(sum(v) > 0 for v in weeks.values()), "of", len(weeks))
 
@@ -169,11 +168,14 @@ random.seed(0)
 
 
 def simple(sub, pick):
-    xs = []
+    xs, seen = [], set()   # one trade per market, same as trades()
     for r in sub:
+        if r["id"] in seen:
+            continue
         side = pick(r)
         price = (r["mkt"] if side == "YES" else 1 - r["mkt"]) + 0.01
-        if 0.10 <= price <= 0.90:
+        if config.CRYPTO_MIN_PRICE <= price <= config.CRYPTO_MAX_PRICE:
+            seen.add(r["id"])
             xs.append((1 / price if (r["y"] == 1) == (side == "YES") else 0) - 1)
     return xs
 
@@ -186,7 +188,7 @@ for name, pick in [("buy YES everywhere", lambda r: "YES"), ("buy NO everywhere"
 bt = [x for _, x in trades(bot)]
 print(f"  weekdays, MODEL rule           {len(bt):5} trades return/$ {statistics.mean(bt):+.3f}" if bt else "  no model trades")
 if bt:
-    sims = sorted(statistics.mean(random.sample(simple(bot, lambda r: random.choice(["YES", "NO"])), len(bt)))
+    sims = sorted(statistics.mean(random.sample(pool := simple(bot, lambda r: random.choice(["YES", "NO"])), min(len(bt), len(pool))))
                   for _ in range(1000))
     print(f"  luck check: 1000 sets of {len(bt)} random trades -> median {sims[500]:+.3f}, best 5% {sims[950]:+.3f}; "
           f"model beat {sum(s < statistics.mean(bt) for s in sims) / 10:.1f}% of them")
